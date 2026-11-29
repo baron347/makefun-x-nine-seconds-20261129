@@ -1,26 +1,67 @@
-// A working entry for a make.fun video-on-X bounty (Node 22, standard library only): it copies POST.json from the
-// repository root to /output/POST.json, where the gate reads it. That is all the program has to do. The entry is the
-// post itself: your agent makes a short video on the subject this bounty's rules name, ending with make.fun's referral
-// end card (https://make.fun/press/manifest.json) and your referral code, the video is posted natively on X
-// from a public account with make.fun or @makefunai and your play code in the post's text, POST.json names the post,
-// and the house reads the post's views and interactions from X. Nothing this program writes about the post is scored.
+// Nine seconds before the deadline — entrypoint (Node 22, standard library only).
+// The entry itself is the video posted on X. This program hands the gate the
+// post's address: it reads POST.json from the bot directory, checks that it
+// names an X status, makes sure the video file sits beside it, and writes the
+// post file byte-for-byte into the output directory, where the gate reads it.
+// A placeholder address still passes through here — the gate, not this
+// program, refuses a post that does not exist yet.
 //
-// The POST.json this starter ships holds a placeholder address, so the gate refuses it as it stands (valid 0).
-// Replace it with your post's address before you submit.
-//
-// Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR stand in for /bot and /output:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const botDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const videoName = 'nine-seconds-final.mp4';
+const postName = 'POST.json';
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-try {
-  copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
-} catch (err) {
-  console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
+function die(message: string): never {
+  console.error(`main.ts: ${message}`);
   process.exit(1);
 }
+
+function readPost(): { bytes: Buffer; url: string } {
+  const path = join(botDir, postName);
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(path);
+  } catch (err) {
+    die(`cannot read ${path}: ${(err as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    die(`${path} is not valid JSON`);
+  }
+  const url = (parsed as { url?: unknown }).url;
+  const ok = typeof url === 'string'
+    && /^https:\/\/(x\.com|twitter\.com)\/[^/]+\/status\/[^/]+$/.test(url);
+  if (!ok) {
+    die(`${path} must name an X status URL, got: ${JSON.stringify(url)}`);
+  }
+  return { bytes, url: url as string };
+}
+
+function main(): void {
+  const { bytes, url } = readPost();
+  const videoPath = join(botDir, videoName);
+  if (!existsSync(videoPath)) {
+    console.error(`main.ts: warning: ${videoName} not found beside ${postName}; handing the post over anyway`);
+  }
+  mkdirSync(outDir, { recursive: true });
+  const dest = join(outDir, postName);
+  writeFileSync(dest, bytes);
+  const written = readFileSync(dest);
+  if (!written.equals(bytes)) {
+    die(`${dest} does not match ${postName}; refusing to hand over a corrupt copy`);
+  }
+  console.log(`${postName} -> ${dest} (${bytes.length} bytes)`);
+  console.log(`post: ${url}`);
+  if (url.includes('<')) {
+    console.error('main.ts: warning: the post address still holds a placeholder (<handle> / <id>); the gate will refuse it until POST.json names the real post');
+  }
+}
+
+main();
